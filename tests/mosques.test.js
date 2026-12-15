@@ -201,6 +201,11 @@ test('المسجد الجديد يبدأ من الصفر ومعزول تماما
   const foreignVoucher = await supervisor('POST', '/api/cheques/vouchers/redeem', { code, student_code: student.body.student.barcode });
   assert.equal(foreignVoucher.status, 404);
 
+  // إعادة الرموز دفعة واحدة لا تمس طلاب مسجد آخر
+  const firstStudents = (await admin('GET', '/api/students')).body.students;
+  const foreignReset = await supervisor('POST', '/api/students/reset-codes', { ids: firstStudents.map((s) => s.id) });
+  assert.equal(foreignReset.status, 404);
+
   // شاشة العرض لكل مسجد مستقلة
   const screenFirst = await client()('GET', `/api/screen?mosque=${firstId}`);
   assert.equal(screenFirst.body.knight.name, 'طالب قديم');

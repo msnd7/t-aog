@@ -61,11 +61,16 @@ router.get('/', requireStaff, asyncHandler(async (req, res) => {
      WHERE u.mosque_id = ? GROUP BY e.student_id
   `).all(req.mosqueId);
   const byId = new Map(totals.map((t) => [t.student_id, t]));
+  // من لم يغيّر الرمز المؤقت بعد — يظهر للمشرف فقط ولا يدخل في بيانات شاشات العرض
+  const pending = new Set((await db.prepare(
+    "SELECT id FROM users WHERE role = 'student' AND mosque_id = ? AND must_change_code = 1"
+  ).all(req.mosqueId)).map((u) => u.id));
   rows = rows.map((row) => ({
     ...row,
     period_points: row.points,
     earned: byId.get(row.id)?.earned || 0,
-    balance: byId.get(row.id)?.balance || 0
+    balance: byId.get(row.id)?.balance || 0,
+    must_change_code: pending.has(row.id) ? 1 : 0
   }));
   const q = String(req.query.q || '').trim();
   if (q) {
@@ -182,6 +187,27 @@ router.patch('/:id', requireAuth, asyncHandler(async (req, res) => {
     ok: true,
     student: await db.prepare('SELECT id, name, phone, halaqa_id, active, barcode FROM users WHERE id = ?').get(id)
   });
+}));
+
+/**
+ * إعادة رموز عدة طلاب دفعة واحدة إلى الرمز المؤقت؛ كل طالب يُطلب منه رمز جديد عند دخوله.
+ * الطلاب من خارج المسجد الحالي يُتجاهلون.
+ */
+router.post('/reset-codes', requireStaff, asyncHandler(async (req, res) => {
+  const ids = [...new Set((Array.isArray(req.body.ids) ? req.body.ids : []).map(toInt).filter(Boolean))];
+  if (!ids.length) return res.status(400).json({ error: 'اختر طالباً واحداً على الأقل' });
+  const code = await defaultCode();
+  const hash = hashCode(code);
+  let count = 0;
+  for (const id of ids) {
+    const student = await db.prepare("SELECT id FROM users WHERE id = ? AND role = 'student' AND mosque_id = ?").get(id, req.mosqueId);
+    if (!student) continue;
+    await db.prepare('UPDATE users SET code_hash = ?, must_change_code = 1 WHERE id = ?').run(hash, id);
+    await db.prepare('DELETE FROM sessions WHERE user_id = ?').run(id);
+    count += 1;
+  }
+  if (!count) return res.status(404).json({ error: 'لم يُعثر على الطلاب المحددين' });
+  res.json({ ok: true, code, count });
 }));
 
 /** إعادة الرمز إلى الرمز المؤقت وإجبار الطالب على تغييره عند الدخول */

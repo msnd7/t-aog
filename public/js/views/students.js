@@ -63,7 +63,8 @@ export async function render() {
       menuItem({ label: 'إضافة نقاط', name: 'points', attrs: 'data-award' }),
       menuItem({ label: 'إصدار شيك باسمهم', name: 'cheque', attrs: 'data-cheque' }),
       menuSep(),
-      menuItem({ label: 'طباعة بطاقات المحددين', name: 'barcode', attrs: 'data-cards-selected' })
+      menuItem({ label: 'طباعة بطاقات المحددين', name: 'barcode', attrs: 'data-cards-selected' }),
+      menuItem({ label: 'إعادة رموز المحددين إلى المؤقت', name: 'key', attrs: 'data-reset-selected' })
     ]
   })}
         </div>
@@ -92,6 +93,7 @@ export async function render() {
                     <a class="person" href="#/students/${student.id}" style="text-decoration:none;color:inherit">
                       <span><strong>${esc(student.name)}</strong><span dir="ltr">${esc(student.barcode || '')}</span></span>
                     </a>
+                    ${student.must_change_code ? '<span class="chip chip--orange" title="لم يختر رمزاً خاصاً بعد">رمز مؤقت</span>' : ''}
                   </td>
                   <td dir="ltr" style="text-align:right">${esc(student.phone || '—')}</td>
                   <td>${esc(student.halaqa_name || '—')}</td>
@@ -104,6 +106,7 @@ export async function render() {
       menuItem({ label: 'إضافة نقاط', name: 'points', attrs: `data-quick-award="${student.id}"` }),
       menuItem({ label: 'إصدار شيك', name: 'cheque', attrs: `data-quick-cheque="${student.id}"` }),
       menuItem({ label: 'طباعة البطاقة', name: 'barcode', attrs: `data-quick-card="${student.id}"` }),
+      menuItem({ label: 'إعادة الرمز المؤقت', name: 'key', attrs: `data-quick-reset="${student.id}"` }),
       menuSep(),
       menuItem({ label: 'ملف الطالب', name: 'user', href: `#/students/${student.id}` })
     ]
@@ -172,6 +175,11 @@ export function mount({ content, refresh }) {
     cardsModal({ studentIds: [...selected] });
   };
 
+  content.querySelector('[data-reset-selected]').onclick = () => {
+    if (needSelection()) return;
+    resetCodes(pickedStudents(), refresh);
+  };
+
   content.querySelectorAll('[data-quick-award]').forEach((button) => {
     button.onclick = () => {
       const student = data.students.find((s) => s.id === Number(button.dataset.quickAward));
@@ -187,6 +195,12 @@ export function mount({ content, refresh }) {
   content.querySelectorAll('[data-quick-card]').forEach((button) => {
     button.onclick = () => cardsModal({ studentIds: [Number(button.dataset.quickCard)] });
   });
+  content.querySelectorAll('[data-quick-reset]').forEach((button) => {
+    button.onclick = () => {
+      const student = data.students.find((s) => s.id === Number(button.dataset.quickReset));
+      resetCodes([student], refresh);
+    };
+  });
 
   document.querySelector('[data-add]').onclick = () => addStudentModal(data.halaqat, refresh);
   document.querySelector('[data-bulk]').onclick = () => bulkModal(data.halaqat, refresh);
@@ -194,6 +208,27 @@ export function mount({ content, refresh }) {
     halaqaId: view.halaqa || null,
     studentIds: selected.size ? [...selected] : []
   });
+}
+
+/**
+ * إعادة رمز طالب أو أكثر إلى الرمز المؤقت؛ يُخرج الطالب من جلساته ويُطلب منه
+ * اختيار رمز خاص جديد عند دخوله التالي.
+ */
+async function resetCodes(students, onDone) {
+  // التأكيد والإشعار نص خام (لا HTML)، فالأرقام تُعزل اتجاهياً بمحرفَي العزل FSI/PDI بدل nb()
+  const iso = (value) => `\u2068${value}\u2069`;
+  const single = students.length === 1;
+  const question = single
+    ? `إعادة رمز ${students[0].name} إلى الرمز المؤقت؟ سيُطلب منه اختيار رمز جديد عند الدخول.`
+    : `إعادة رموز ${iso(students.length)} طلاب إلى الرمز المؤقت؟ سيُطلب من كل منهم اختيار رمز جديد عند الدخول.`;
+  if (!await confirmDialog(question, { confirmText: 'إعادة الرمز', danger: false })) return;
+  try {
+    const result = await api.post('/api/students/reset-codes', { ids: students.map((s) => s.id) });
+    ok(single
+      ? `أُعيد الرمز المؤقت: ${iso(result.code)}`
+      : `أُعيدت رموز ${iso(result.count)} طلاب إلى الرمز المؤقت: ${iso(result.code)}`);
+    onDone();
+  } catch (error) { fail(error.message); }
 }
 
 /** اختيار كثافة صفحة الباركودات قبل الطباعة */
