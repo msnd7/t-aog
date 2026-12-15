@@ -390,6 +390,35 @@ test('إعادة تعيين رمز الطالب تعيده للرمز المؤق
   assert.equal(relogin.body.user.must_change_code, true);
 });
 
+test('إعادة رموز عدة طلاب دفعة واحدة وإظهار من لم يغيّر رمزه', async () => {
+  resetCookies();
+  await call('POST', '/api/auth/login', { phone: '0512345678', code: '1234' });
+  const changed = await call('POST', '/api/auth/code', { current: '1234', next: '5678' });
+  assert.equal(changed.status, 200);
+
+  resetCookies();
+  await call('POST', '/api/auth/login', { phone: '0500000001', code: '4321' });
+  await call('POST', '/api/mosques/enter', { id: 1 });
+  const before = (await call('GET', '/api/students')).body.students.find((s) => s.id === studentId);
+  assert.equal(before.must_change_code, 0);
+
+  const empty = await call('POST', '/api/students/reset-codes', { ids: [] });
+  assert.equal(empty.status, 400);
+  const reset = await call('POST', '/api/students/reset-codes', { ids: [studentId, 999999] });
+  assert.equal(reset.status, 200);
+  assert.equal(reset.body.count, 1);
+  assert.equal(reset.body.code, '1234');
+  const after = (await call('GET', '/api/students')).body.students.find((s) => s.id === studentId);
+  assert.equal(after.must_change_code, 1);
+
+  resetCookies();
+  const oldCode = await call('POST', '/api/auth/login', { phone: '0512345678', code: '5678' });
+  assert.equal(oldCode.status, 401);
+  const relogin = await call('POST', '/api/auth/login', { phone: '0512345678', code: '1234' });
+  assert.equal(relogin.status, 200);
+  assert.equal(relogin.body.user.must_change_code, true);
+});
+
 test('توحيد صيغة أرقام الجوال', () => {
   const { normalizePhone } = require('../server/util');
   assert.equal(normalizePhone('+966 50 123 4567'), '0501234567');
